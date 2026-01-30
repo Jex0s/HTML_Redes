@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Visualizador de Subnet IPv4</title>
+  <style>
+    :root {
+      --bg:#0f1220; --card:#161a33; --ink:#e7e9ff; --muted:#a9addd;
+      --net:#4ade80; --host:#f87171; --mask:#60a5fa; --focus:#facc15;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(1200px 600px at 20% 10%, #1b2050, transparent),var(--bg);color:var(--ink);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+    .card{background:linear-gradient(180deg,#1b2050 0%,var(--card) 100%);border-radius:16px;padding:22px;width:min(1100px,96vw);box-shadow:0 20px 60px rgba(0,0,0,.45)}
+    h1{margin:0 0 6px;font-size:1.5rem}
+    p{margin:0 0 14px;color:var(--muted)}
+    .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+    .label{font-size:.85rem;color:var(--muted)}
+    .ipbox{display:flex;gap:6px;align-items:center}
+    .octet-input,.cidr{background:#0b0e24;color:var(--ink);border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:6px;font-size:1rem;font-weight:600;text-align:center}
+    .octet-input{width:56px}
+    .cidr{width:70px}
+
+    .grid{display:grid;grid-template-columns:1fr;gap:14px}
+    .bits-row{display:grid;grid-template-columns:180px 1fr;gap:10px;align-items:center}
+    .bits{display:flex;gap:2px;flex-wrap:wrap}
+    .bit,.dot{font-size:.7rem;padding:4px 0;text-align:center;border-radius:4px;min-width:20px}
+    .bit{background:rgba(255,255,255,.05)}
+    .bit.net{background:color-mix(in oklab,var(--net) 25%,transparent);color:var(--net)}
+    .bit.host{background:color-mix(in oklab,var(--host) 25%,transparent);color:var(--host)}
+    .bit.mask{background:color-mix(in oklab,var(--mask) 25%,transparent);color:var(--mask)}
+    .bit.focus{outline:2px solid var(--focus)}
+    .dot{color:var(--muted);min-width:10px}
+    .decimal{margin-top:4px;color:var(--ink);font-size:.85rem;letter-spacing:1px}
+
+    .result{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:10px}
+    .box{background:#0b0e24;border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px;cursor:pointer}
+    .box:hover{border-color:var(--focus)}
+    .box .title{font-size:.8rem;color:var(--muted)}
+    .box .value{font-size:1.05rem;font-weight:700;margin-top:4px}
+
+    .explain{margin-top:14px;background:#0b0e24;border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:12px}
+    .legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:10px}
+    .legend span{font-size:.8rem}
+  </style>
+</head>
+<body>
+<div class="card">
+  <h1>Visualizador de Subnet IPv4</h1>
+  <p>Visualização binária com separação por octetos e demonstração dos cálculos (IP AND Máscara).</p>
+
+  <div class="row">
+    <div class="label">Endereço IP:</div>
+    <div class="ipbox">
+      <input class="octet-input" id="ip0" value="192"> .
+      <input class="octet-input" id="ip1" value="168"> .
+      <input class="octet-input" id="ip2" value="1"> .
+      <input class="octet-input" id="ip3" value="10">
+    </div>
+    <div class="label">CIDR:</div>
+    <input class="cidr" id="cidr" value="24">
+  </div>
+
+  <div class="grid">
+    <div class="bits-row"><div class="label">IP (binário)</div><div class="bits" id="bits-ip"></div><div class="decimal" id="dec-ip"></div></div>
+    <div class="bits-row"><div class="label">Máscara</div><div class="bits" id="bits-mask"></div><div class="decimal" id="dec-mask"></div></div>
+    <div class="bits-row"><div class="label">IP AND Máscara</div><div class="bits" id="bits-and"></div><div class="decimal" id="dec-and"></div></div>
+  </div>
+
+  <div class="legend">
+    <span style="color:var(--net)">■ Network bits</span>
+    <span style="color:var(--host)">■ Host bits</span>
+    <span style="color:var(--mask)">■ Máscara</span>
+  </div>
+
+  <div class="result">
+    <div class="box" data-type="net"><div class="title">Endereço de rede</div><div class="value" id="net"></div></div>
+    <div class="box" data-type="bcast"><div class="title">Broadcast</div><div class="value" id="bcast"></div></div>
+    <div class="box" data-type="first"><div class="title">Primeiro IP utilizável</div><div class="value" id="first"></div></div>
+    <div class="box" data-type="last"><div class="title">Último IP utilizável</div><div class="value" id="last"></div></div>
+    <div class="box" data-type="next"><div class="title">Próxima subnet</div><div class="value" id="next"></div></div>
+  </div>
+
+  <div class="explain" id="explain">Clique num resultado acima para ver a explicação passo a passo.</div>
+</div>
+
+<script>
+const ipInputs=[0,1,2,3].map(i=>document.getElementById(`ip${i}`));
+const cidrInput=document.getElementById('cidr');
+const bitsIp=document.getElementById('bits-ip');
+const bitsMask=document.getElementById('bits-mask');
+const bitsAnd=document.getElementById('bits-and');
+const decIp=document.getElementById('dec-ip');
+const decMask=document.getElementById('dec-mask');
+const decAnd=document.getElementById('dec-and');
+const explain=document.getElementById('explain');
+
+function ipToInt(ip){return ip.reduce((a,o)=>(a<<8)+o,0)>>>0}
+function intToIp(n){return[(n>>>24)&255,(n>>>16)&255,(n>>>8)&255,n&255].join('.')}
+function toBits32(n){return n.toString(2).padStart(32,'0').split('')}
+
+let lastCalc={};
+
+function render(focus=null){
+  const ip=ipInputs.map(i=>Math.max(0,Math.min(255,parseInt(i.value)||0)));
+  const cidr=Math.max(0,Math.min(32,parseInt(cidrInput.value)||0));
+
+  const ipInt=ipToInt(ip);
+  const maskInt=cidr===0?0:(~((1<<(32-cidr))-1))>>>0;
+  const netInt=ipInt & maskInt;
+  const bcastInt=netInt | (~maskInt>>>0);
+  const firstInt=cidr>=31?netInt:netInt+1;
+  const lastInt=cidr>=31?bcastInt:bcastInt-1;
+  const nextInt=(bcastInt+1)>>>0;
+
+  // Atualização do out aqui, depois que todos os valores são definidos
+  const out={
+    net:document.getElementById('net'),
+    bcast:document.getElementById('bcast'),
+    first:document.getElementById('first'),
+    last:document.getElementById('last'),
+    next:document.getElementById('next')
+  };
+
+  lastCalc={ipInt,maskInt,netInt,bcastInt,firstInt,lastInt,nextInt,cidr};
+
+  const ipBits=toBits32(ipInt);
+  const maskBits=toBits32(maskInt);
+  const andBits=[];
+  for(let i=0;i<32;i++){andBits.push((ipBits[i]==='1' && maskBits[i]==='1')?'1':'0');}
+
+  [bitsIp,bitsMask,bitsAnd].forEach(el=>el.innerHTML='');
+
+  function renderLine(bitsArr,el,decimalEl){
+    for(let i=0;i<32;i++){
+      const cls=i<cidr?'net':'host';
+      const b=document.createElement('div');
+      b.className='bit '+((el===bitsMask)?'mask':cls);
+      b.textContent=bitsArr[i];
+      el.appendChild(b);
+      if((i+1)%8===0 && i!==31){const d=document.createElement('div');d.className='dot';d.textContent='.';el.appendChild(d);}
+    }
+    decimalEl.textContent=intToIp(parseInt(bitsArr.join(''),2));
+  }
+
+  renderLine(ipBits,bitsIp,decIp);
+  renderLine(maskBits,bitsMask,decMask);
+  renderLine(andBits,bitsAnd,decAnd);
+
+  out.net.textContent=intToIp(netInt)+` /${cidr}`;
+  out.bcast.textContent=intToIp(bcastInt);
+  out.first.textContent=intToIp(firstInt);
+  out.last.textContent=intToIp(lastInt);
+  out.next.textContent=intToIp(nextInt);
+
+  if(focus) explainFocus(focus);
+}
+
+function explainFocus(type){
+  const {ipInt,maskInt,netInt,bcastInt,firstInt,lastInt,cidr,nextInt}=lastCalc;
+  if(type==='net'){
+    explain.innerHTML=`<b>Endereço de rede</b><br>Calculado com <code>IP AND Máscara</code>:<br><code>${intToIp(ipInt)} & ${intToIp(maskInt)} = ${intToIp(netInt)}</code>.<br>Todos os <span style="color:var(--host)">bits de host</span> ficam a <b>0</b>.`;
+  }
+  if(type==='bcast'){
+    explain.innerHTML=`<b>Broadcast</b><br>Endereço de rede + todos os <span style="color:var(--host)">bits de host</span> a <b>1</b>.<br><code>${intToIp(netInt)} + host bits = ${intToIp(bcastInt)}</code>`;
+  }
+  if(type==='first'){
+    explain.innerHTML=`<b>Primeiro IP utilizável</b><br>Endereço de rede + 1 (primeiro host válido).<br><code>${intToIp(netInt)} + 1 = ${intToIp(firstInt)}</code>`;
+  }
+  if(type==='last'){
+    explain.innerHTML=`<b>Último IP utilizável</b><br>Broadcast − 1 (último host válido).<br><code>${intToIp(bcastInt)} - 1 = ${intToIp(lastInt)}</code>`;
+  }
+  if(type==='next'){
+    explain.innerHTML=`<b>Próxima subnet</b><br>Broadcast + 1 → próximo bloco de endereços.<br><code>${intToIp(bcastInt)} + 1 = ${intToIp(nextInt)}</code>`;
+  }
+}
+
+[...ipInputs,cidrInput].forEach(el=>el.addEventListener('input',()=>render()));
+document.querySelectorAll('.box').forEach(b=>b.onclick=()=>render(b.dataset.type));
+render();
+</script>
+</body>
+</html>
